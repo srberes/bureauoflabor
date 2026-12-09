@@ -508,9 +508,9 @@ my_test_summary <- broom::tidy(my_test)
 # ==============================================================================
 ui <- dashboardPage(
   skin = "blue",
-
+  
   dashboardHeader(title = "BLS Final Project", titleWidth = 260),
-
+  
   dashboardSidebar(
     width = 260,
     div(class = "sidebar-section-label", "Navigation"),
@@ -520,7 +520,7 @@ ui <- dashboardPage(
       menuItem("Data Story & Charts",    tabName = "charts",   icon = icon("chart-bar")),
       menuItem("Test, lm() & Predictor", tabName = "model",    icon = icon("calculator"))
     ),
-
+    
     # --- Sidebar Filters for Tab 2 (Charts) ---
     # TODO (STEP 4A): Customize these inputs to match your chosen focus area & charts
     conditionalPanel(
@@ -547,10 +547,34 @@ ui <- dashboardPage(
           "occ_family",
           "Occupational Family",
           choices = family_choices
+        ),
+        
+        sliderInput(
+          "top_n",
+          "States shown in ranking (Chart 3)",
+          min = 3,
+          max = 15,
+          value = 10,
+          step = 1
+        ),
+        
+        sliderInput(
+          "hist_bins",
+          "Histogram bins (Chart 2)",
+          min = 10,
+          max = 60,
+          value = 30,
+          step = 5
+        ),
+        
+        checkboxInput(
+          "same_scale",
+          "Same scale for all industries (Chart 5)",
+          value = FALSE
         )
       )
     ),
-
+    
     # --- Sidebar Note for Tab 3 (Model) ---
     conditionalPanel(
       condition = "input.tabs == 'model'",
@@ -561,13 +585,13 @@ ui <- dashboardPage(
           style = "font-size: 12px; color: #475569; margin-bottom: 0;")
       )
     ),
-
+    
     div(
       class = "sidebar-footer-note",
       "Source: U.S. Bureau of Labor Statistics (BLS)."
     )
   ),
-
+  
   dashboardBody(
     # --------------------------------------------------------------------------
     # PRE-BUILT RESPONSIVE CSS & JS (OPTIONAL TO EDIT)
@@ -826,7 +850,7 @@ ui <- dashboardPage(
         });
       "))
     ),
-
+    
     tabItems(
       # =======================================================================
       # TAB 1: OVERVIEW & DATA AUDIT (Task 1 & Task 2)
@@ -861,13 +885,13 @@ ui <- dashboardPage(
         
         fluidRow(
           box(
-            title = "Data Cleaning & Audit Summary (Task 2)",
+            title = "Data Cleaning & Audit Summary",
             status = "warning", solidHeader = TRUE, width = 6,
             p("County FIPS are kept as text; non-county rows, territories and non-private totals are removed. Nonpositive or missing inputs are excluded. OEWS detailed occupations only; suppressed or top-coded values are not imputed. Time series are not used."),
             tableOutput("audit_table"), h4("County coverage by industry"), tableOutput("coverage_table"), p("Coverage varies because confidential county-industry records are suppressed. Upper-tail observations are retained rather than automatically discarded. Log scales and employment filters limit visual distortion."), h4("Largest observed workplaces"), tableOutput("outlier_table"), div(class="insight",textOutput("outlier_note"))
           ),
           box(
-            title = "Engineered Features Summary (Task 2)",
+            title = "Engineered Features Summary",
             status = "success", solidHeader = TRUE, width = 6,
             p("Workplace size and annual wage percentile spreads are calculated from reported values."),
             tableOutput("features_table"), h4("Missing values in raw inputs"), tableOutput("missing_table")
@@ -954,7 +978,14 @@ ui <- dashboardPage(
                      plotOutput("chart_8",height=420),div(class="insight",textOutput("insight_8")))),
         fluidRow(box(title="Chart 9: Occupational pay and employment",status="primary",solidHeader=TRUE,width=12,
                      plotOutput("chart_9",height=430),div(class="insight",textOutput("insight_9")))),
-        fluidRow(box(title="Export the evidence",width=12,status="info",p("Download the currently filtered county wage comparison for your presentation."),downloadButton("download_summary","Download wage summary CSV")))
+        fluidRow(box(title="Occupation lookup (selected family)",status="primary",solidHeader=TRUE,width=12,
+                     p("Every reported detailed occupation in the family chosen in the sidebar, sorted by median annual wage."),
+                     tableOutput("occ_table"),div(class="insight",textOutput("occ_note")))),
+        fluidRow(box(title="Export the evidence",width=12,status="info",
+                     p("Download the currently filtered data for your presentation."),
+                     downloadButton("download_summary","Industry wage summary CSV"),
+                     downloadButton("download_counties","Selected-industry county CSV"),
+                     downloadButton("download_occ","Occupation lookup CSV")))
       ),
       
       # =======================================================================
@@ -1005,7 +1036,8 @@ ui <- dashboardPage(
             title = "Live Prediction & Benchmark Comparison",
             status = "primary", solidHeader = TRUE, width = 8,
             plotOutput("pred_plot", height = 290),
-            tableOutput("pred_table")
+            tableOutput("pred_table"),
+            div(class = "insight", textOutput("pred_note"))
           )
         ),
         
@@ -1071,7 +1103,7 @@ server <- function(input, output, session) {
   output$missing_table <- renderTable(missing_audit)
   output$outlier_table <- renderTable(q |> slice_max(wpe,n=5,with_ties=FALSE) |> transmute(FIPS=county,State=state,Industry=industry,Employees=emp,Establishments=estabs,`Workers / site`=round(wpe,1)))
   output$outlier_note <- renderText({ d<-q |> slice_max(wpe,n=1,with_ties=FALSE); paste("The largest county-industry observation is",d$county,"in",d$state,"(",d$industry,"): ",round(d$wpe,1)," workers per establishment. ",nrow(upper_tail)," records are at or above their industry's 99th percentile. These can represent genuine large facilities; no winsorization was applied. The model uses log workplace size and a 50-job floor.") })
-  output$benchmark_note <- renderText({ d<-full_comparison |> filter(is.finite(official)); if(!nrow(d)) return("Official national benchmarks are missing. Run the updated fetch_bls_data.R before submission."); worst<-d |> slice_max(abs(difference),n=1,with_ties=FALSE); paste(nrow(d),"of",nrow(full_comparison),"industries have published national benchmarks. Largest absolute wage discrepancy:",worst$industry,dollar(worst$difference),"(county estimate minus national value). Reported employment coverage:",round(min(d$coverage,na.rm=TRUE),1),"to",round(max(d$coverage,na.rm=TRUE),1),"percent. Suppression and geographic exclusions can explain differences; benchmark comparison never uses the slider cutoff.") })
+  output$benchmark_note <- renderText({ d<-full_comparison |> filter(is.finite(official)); if(!nrow(d)) return("Official national benchmarks are missing. Run fetch_benchmarks.R (Rscript fetch_benchmarks.R) to download them before submission."); worst<-d |> slice_max(abs(difference),n=1,with_ties=FALSE); paste(nrow(d),"of",nrow(full_comparison),"industries have published national benchmarks. Largest absolute wage discrepancy:",worst$industry,dollar(worst$difference),"(county estimate minus national value). Reported employment coverage:",round(min(d$coverage,na.rm=TRUE),1),"to",round(max(d$coverage,na.rm=TRUE),1),"percent. Suppression and geographic exclusions can explain differences; benchmark comparison never uses the slider cutoff.") })
   
   # --- TAB 2 OUTPUTS (Interactive Explorer, Task 3 & 6+ Charts) --------------
   # TODO: Create a reactive() that filters your cleaned dataset using input$selected_industry / input$min_emp
@@ -1111,20 +1143,20 @@ server <- function(input, output, session) {
     theme_bls(10) })
   output$insight_1 <- renderText({ d<-summary_data() |> slice_max(abs(gap),n=1,with_ties=FALSE); req(nrow(d)); paste0(d$industry," has the largest absolute weighted-versus-median percentage gap (",round(d$gap,1),"%). A positive gap is consistent with employment concentrating in higher-paying places, although skew also matters. The verification table uses no slider cutoff.") })
   output$chart_2 <- renderPlot({ggplot(selected(),aes(wage)) +
-      geom_histogram(aes(y=after_stat(density)),bins=30,fill="#167d9a",color="white",alpha=.75) +
+      geom_histogram(aes(y=after_stat(density)),bins=input$hist_bins,fill="#167d9a",color="white",alpha=.75) +
       geom_density(color="#183653",linewidth=1) +
       geom_vline(xintercept=median(selected()$wage),linetype=2) +
       scale_x_continuous(labels=dollar) +
       chart_labels("Weekly pay distribution","Weekly wage (USD)","Density","Dashed line = county median; curve = estimated density") +
       theme_bls()})
   output$insight_2 <- renderText({ d<-selected(); paste("Middle half of county wages:",dollar(quantile(d$wage,.25)),"to",dollar(quantile(d$wage,.75)),". Mean:",dollar(mean(d$wage)),"; median:",dollar(median(d$wage)),". Differences indicate asymmetry.") })
-  states <- reactive(selected() |> group_by(state) |> summarise(wage=weighted.mean(wage,emp),.groups="drop") |> slice_max(wage,n=10,with_ties=FALSE))
+  states <- reactive(selected() |> group_by(state) |> summarise(wage=weighted.mean(wage,emp),.groups="drop") |> slice_max(wage,n=input$top_n,with_ties=FALSE))
   output$chart_3 <- renderPlot({ggplot(states(),aes(reorder(state,wage),wage)) +
       geom_col(aes(fill=wage),width=.72) +
       scale_fill_gradient(low="#8bd3c7",high="#14665f",guide="none") +
       coord_flip() +
       scale_y_continuous(labels=dollar) +
-      chart_labels("Top 10 states in selected industry","State","Weighted weekly wage (USD)","Reported counties meeting cutoff") +
+      chart_labels(paste("Top",nrow(states()),"states in selected industry"),"State","Weighted weekly wage (USD)","Reported counties meeting cutoff") +
       theme_bls()})
   output$insight_3 <- renderText({ d<-states(); paste(d$state[1],"leads the eligible state comparison at",dollar(d$wage[1]),"per week. This is not adjusted for local prices.") })
   output$chart_4 <- renderPlot({d<-occupation_data() |> mutate(job=reorder(str_wrap(occ_title,29),spread)); ggplot(d,aes(y=job)) +
@@ -1135,14 +1167,29 @@ server <- function(input, output, session) {
     chart_labels("Largest reported 90/10 pay ratios","Annual wage (USD)",NULL,"Blue = 10th percentile; orange = 90th") +
     theme_bls(10)})
   output$insight_4 <- renderText({d<-occupation_data(); paste(d$occ_title[1],"has the widest ratio in the selected family:",round(d$spread[1],2),"times. Percentiles describe a wage distribution, not guaranteed career progression; top-coded ranges are excluded.")})
-  output$chart_5 <- renderPlot({ggplot(selected(),aes(wpe,wage,size=emp)) +
+  output$chart_5 <- renderPlot({
+    d <- selected()
+    if (isTRUE(input$same_scale)) {
+      # Axis and bubble-size limits come from ALL industries (current employment cutoff),
+      # so charts for different industries can be compared directly.
+      ref <- all_filtered()
+      x_lim <- range(ref$wpe)
+      y_lim <- range(ref$wage)
+      s_lim <- c(0, max(ref$emp))
+      sub   <- "Same axes and bubble sizes for every industry"
+    } else {
+      x_lim <- NULL; y_lim <- NULL; s_lim <- NULL
+      sub   <- "Axes fit the selected industry; tick 'Same scale' in the sidebar to compare industries"
+    }
+    ggplot(d,aes(wpe,wage,size=emp)) +
       geom_point(alpha=.35,color="#0072b2") +
-      scale_x_log10() +
-      scale_y_continuous(labels=dollar) +
-      scale_size_area(max_size=7,labels=comma) +
-      chart_labels("Workplace size and pay","Workers per establishment (log scale)","Weekly wage (USD)") +
+      scale_x_log10(limits=x_lim) +
+      scale_y_continuous(labels=dollar,limits=y_lim) +
+      scale_size_area(max_size=7,labels=comma,limits=s_lim) +
+      chart_labels("Workplace size and pay","Workers per establishment (log scale)","Weekly wage (USD)",sub) +
       labs(size="Employment") +
-      theme_bls()})
+      theme_bls()
+  })
   output$insight_5 <- renderText({d<-selected(); r<-if(nrow(d)>2 && sd(log(d$wpe))>0 && sd(d$wage)>0) cor(log(d$wpe),d$wage) else NA_real_; paste("Correlation of log workplace size and weekly pay:",round(r,2),". This association does not establish causation.")})
   regional <- reactive(all_filtered() |> group_by(region,industry) |> summarise(wage=weighted.mean(wage,emp),.groups="drop"))
   output$chart_6 <- renderPlot({ggplot(regional(),aes(region,industry,fill=wage)) +
@@ -1185,6 +1232,54 @@ server <- function(input, output, session) {
     labs(color="90/10 ratio") +
     theme_bls()})
   output$insight_9 <- renderText({d<-strip_data();top<-d |> slice_max(tot_emp,n=1,with_ties=FALSE);paste(top$occ_title,"is the largest reported occupation in this family, with",comma(top$tot_emp),"jobs and a median annual wage of",dollar(top$a_median),". Gray dots indicate unavailable wage ranges.")})
+  occ_lookup <- reactive({
+    d <- occ |>
+      filter(family == input$occ_family) |>
+      arrange(desc(a_median)) |>
+      transmute(
+        Occupation = occ_title,
+        Employment = tot_emp,
+        `Median annual wage` = a_median,
+        `10th percentile` = a_pct10,
+        `90th percentile` = a_pct90,
+        `90/10 ratio` = round(spread, 2)
+      )
+    validate(need(nrow(d) > 0, "No occupations reported for this family."))
+    d
+  })
+  output$occ_note <- renderText({
+    d <- occ_lookup()
+    top  <- d |> slice_max(`Median annual wage`, n = 1, with_ties = FALSE)
+    wide <- d |> filter(is.finite(`90/10 ratio`)) |> slice_max(`90/10 ratio`, n = 1, with_ties = FALSE)
+    paste0(
+      nrow(d), " detailed occupations are reported in this family. ",
+      top$Occupation, " has the highest median annual wage (", dollar(top$`Median annual wage`), ")",
+      if (nrow(wide)) paste0(", while ", wide$Occupation, " has the widest pay range, with top earners making about ",
+                             wide$`90/10 ratio`, " times the lowest-paid tenth.") else ".",
+      " Blank values are suppressed or top-coded by BLS and are not estimated."
+    )
+  })
+  output$occ_table <- renderTable({
+    occ_lookup() |>
+      mutate(
+        Employment = comma(Employment),
+        across(c(`Median annual wage`, `10th percentile`, `90th percentile`), dollar)
+      )
+  }, na = "n/a")
+  output$download_counties <- downloadHandler(
+    filename = function() paste0("counties-", str_replace_all(tolower(input$selected_industry), "[^a-z0-9]+", "-"), ".csv"),
+    content = function(file) {
+      selected() |>
+        transmute(county_fips = county, state, region, industry, employment = emp,
+                  establishments = estabs, workers_per_estab = round(wpe, 2),
+                  weekly_wage = wage) |>
+        write_csv(file)
+    }
+  )
+  output$download_occ <- downloadHandler(
+    filename = function() paste0("occupations-soc-", input$occ_family, ".csv"),
+    content = function(file) write_csv(occ_lookup(), file)
+  )
   output$download_summary <- downloadHandler(filename=function() "industry-wage-summary.csv",content=function(file) write_csv(summary_data(),file))
   
   # --- TAB 3A OUTPUT: STATISTICAL HYPOTHESIS TEST (Task 5A) ------------------
@@ -1217,8 +1312,35 @@ server <- function(input, output, session) {
     # TODO: Return broom::tidy(my_lm) with plain-English slope interpretations
     coefs |> transmute(Term=term,Estimate=round(estimate,2),SE=round(std.error,2),t=round(statistic,2),p=pfmt(p.value),Meaning=case_when(term=="(Intercept)"~"Reference industry at one worker per establishment",term=="log(wpe)"~paste("Doubling workplace size is associated with",dollar(estimate*log(2)),"change in weekly wage at fixed industry"),TRUE~"Difference from reference industry at fixed workplace size"))
   })
-  prediction <- reactive({req(input$pred_wpe,input$pred_industry); validate(need(is.finite(input$pred_wpe)&&input$pred_wpe>0,"Enter a positive workplace size.")); predict(my_lm,newdata=data.frame(wpe=input$pred_wpe,industry=input$pred_industry),interval="confidence",level=.95)[1,]})
-  pred_group <- reactive(model_data |> filter(industry==input$pred_industry))
+  prediction <- reactive({
+    req(input$pred_wpe, input$pred_industry)
+    
+    validate(
+      need(
+        is.finite(input$pred_wpe) && input$pred_wpe > 0,
+        "Enter a positive workplace size."
+      )
+    )
+    
+    new_data <- data.frame(
+      wpe = input$pred_wpe,
+      industry = factor(
+        input$pred_industry,
+        levels = my_lm$xlevels$industry
+      )
+    )
+    
+    predict(
+      my_lm,
+      newdata = new_data,
+      interval = "confidence",
+      level = 0.95
+    )[1, ]
+  })
+  pred_group <- reactive({
+    req(input$pred_industry)
+    model_data |> filter(industry == input$pred_industry)
+  })
   output$pred_table <- renderTable({
     # TODO: Build a 1-row newdata tibble from input$pred_* and call predict(my_lm, newdata, interval = "confidence")
     p<-prediction(); d<-pred_group(); b<-weighted.mean(d$wage,d$emp); tibble(Metric=c("Predicted weekly wage","95% CI for mean wage","Employment-weighted benchmark","Difference vs benchmark","Input range check"),Value=c(dollar(p[1]),paste(dollar(p[2]),"to",dollar(p[3])),dollar(b),dollar(p[1]-b),if(input$pred_wpe<min(d$wpe)||input$pred_wpe>max(d$wpe)) "Extrapolation: interpret cautiously" else "Within observed range"))})
@@ -1229,6 +1351,22 @@ server <- function(input, output, session) {
     scale_x_continuous(labels=dollar) +
     chart_labels("Prediction vs reported county wages","Weekly wage (USD)","County count","Orange = prediction; dashed = weighted benchmark") +
     theme_bls()})
+  output$pred_note <- renderText({
+    p <- prediction(); d <- pred_group()
+    b <- weighted.mean(d$wage, d$emp)
+    diff <- p[1] - b
+    outside <- input$pred_wpe < min(d$wpe) || input$pred_wpe > max(d$wpe)
+    paste0(
+      "For ", input$pred_industry, " counties with ", input$pred_wpe,
+      " workers per establishment, the model predicts about ", dollar(p[1]),
+      " per week (95% confidence interval for the average: ", dollar(p[2]), " to ", dollar(p[3]), "). ",
+      "That is ", dollar(abs(diff)), if (diff >= 0) " above" else " below",
+      " the industry's employment-weighted average of ", dollar(b), ". ",
+      "The interval covers the average wage for counties like this, not every individual county; ",
+      "the histogram shows how widely actual county wages vary.",
+      if (outside) " This workplace size is outside the range seen in the data, so treat the estimate cautiously." else ""
+    )
+  })
   output$lm_trend_plot <- renderPlot({ggplot(model_data,aes(log(wpe),wage,color=industry)) +
       geom_point(alpha=.15,size=.7) +
       geom_smooth(method="lm",formula=y~x,se=FALSE) +
@@ -1268,3 +1406,4 @@ server <- function(input, output, session) {
 # 4. LAUNCH THE APP
 # ==============================================================================
 shinyApp(ui, server)
+
